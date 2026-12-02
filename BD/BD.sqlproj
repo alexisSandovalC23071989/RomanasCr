@@ -96,5 +96,20 @@
     <Build Include="dbo\Stored Procedures\EditarProveedor.sql" />
     <Build Include="dbo\Stored Procedures\EliminarProveedor.sql" />
     <Build Include="dbo\Stored Procedures\ObtenerProveedoresProductos.sql" />
+    <Build Include="dbo\Stored Procedures\VaciarCarrito.sql" />
+    <Build Include="dbo\Stored Procedures\ObtenerProveedorProducto.sql" />
+    <Build Include="dbo\Stored Procedures\ObtenerPedidos.sql" />
+    <Build Include="dbo\Stored Procedures\ObtenerPedido.sql" />
+    <Build Include="dbo\Stored Procedures\ObtenerInventarioProducto.sql" />
+    <Build Include="dbo\Stored Procedures\ObtenerInventario.sql" />
+    <Build Include="dbo\Stored Procedures\ObtenerCarrito.sql" />
+    <Build Include="dbo\Stored Procedures\EliminarProveedorProducto.sql" />
+    <Build Include="dbo\Stored Procedures\EliminarProductoCarrito.sql" />
+    <Build Include="dbo\Stored Procedures\CancelarPedido.sql" />
+    <Build Include="dbo\Stored Procedures\AgregarProveedorProducto.sql" />
+    <Build Include="dbo\Stored Procedures\AgregarProductoCarrito.sql" />
+    <Build Include="dbo\Stored Procedures\AgregarPedido.sql" />
+    <Build Include="dbo\Stored Procedures\ActualizarProductoCarrito.sql" />
+    <Build Include="dbo\Stored Procedures\ActualizarEstadoPedido.sql" />
   </ItemGroup>
 </Project>

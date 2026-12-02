@@ -1,4 +1,4 @@
-
+use RomanasCr
 ----Se crea la Tabla de Usuarios
 CREATE TABLE Usuarios
 (
@@ -1479,6 +1479,967 @@ BEGIN
 
     INNER JOIN Productos P
         ON PP.CodigoBarraProducto = P.CodigoBarra;
+
+END;
+GO
+
+--------------------Obtener Proveedor Producto ---------------
+
+CREATE OR ALTER PROCEDURE ObtenerProveedorProducto
+    @Id UNIQUEIDENTIFIER
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+
+    SELECT
+        PP.Id,
+        PP.IdProveedor,
+        PR.Nombre AS NombreProveedor,
+        PP.CodigoBarraProducto,
+        P.Descripcion AS DescripcionProducto
+
+    FROM ProveedorProducto PP
+
+    INNER JOIN Proveedores PR
+        ON PP.IdProveedor = PR.Id
+
+    INNER JOIN Productos P
+        ON PP.CodigoBarraProducto = P.CodigoBarra
+
+    WHERE PP.Id = @Id;
+
+END;
+GO
+
+--------------------------Modificamos el procedimiento de Agregar Proveedor Producto------------
+
+CREATE OR ALTER PROCEDURE AgregarProveedorProducto
+    @IdProveedor UNIQUEIDENTIFIER,
+    @CodigoBarraProducto VARCHAR(50)
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+
+    -- 1. Validar que el proveedor exista
+    IF NOT EXISTS
+    (
+        SELECT 1
+        FROM Proveedores
+        WHERE Id = @IdProveedor
+    )
+    BEGIN
+        THROW 50035, 'El proveedor no existe.', 1;
+    END;
+
+    -- 2. Validar que el producto exista
+    IF NOT EXISTS
+    (
+        SELECT 1
+        FROM Productos
+        WHERE CodigoBarra = @CodigoBarraProducto
+    )
+    BEGIN
+        THROW 50036, 'El producto no existe.', 1;
+    END;
+
+    -- 3. Validar que la relacion no exista
+    IF EXISTS
+    (
+        SELECT 1
+        FROM ProveedorProducto
+        WHERE IdProveedor = @IdProveedor
+          AND CodigoBarraProducto = @CodigoBarraProducto
+    )
+    BEGIN
+        THROW 50037, 'El proveedor ya tiene asociado este producto.', 1;
+    END;
+
+    -- 4. Generar identificador
+    DECLARE @Id UNIQUEIDENTIFIER = NEWID();
+
+    -- 5. Registrar la relacion
+    INSERT INTO ProveedorProducto
+    (
+        Id,
+        IdProveedor,
+        CodigoBarraProducto
+    )
+    VALUES
+    (
+        @Id,
+        @IdProveedor,
+        @CodigoBarraProducto
+    );
+
+    -- 6. Devolver identificador
+    SELECT @Id AS Id;
+
+END;
+GO
+
+---------------------------Eliminar Proveedor Producto Proveedor----------------------
+
+CREATE OR ALTER PROCEDURE EliminarProveedorProducto
+    @Id UNIQUEIDENTIFIER
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+
+    -- 1. Validar que la relacion exista
+    IF NOT EXISTS
+    (
+        SELECT 1
+        FROM ProveedorProducto
+        WHERE Id = @Id
+    )
+    BEGIN
+        THROW 50038, 'La relacion entre el proveedor y el producto no existe.', 1;
+    END;
+
+    -- 2. Eliminar la relacion
+    DELETE FROM ProveedorProducto
+    WHERE Id = @Id;
+
+END;
+GO
+--------------------------Obtener Inventario--------------------------
+
+CREATE OR ALTER PROCEDURE ObtenerInventario
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+
+    SELECT
+        I.Id,
+        I.CodigoBarraProducto,
+        P.Descripcion AS DescripcionProducto,
+        I.CantidadDisponible
+
+    FROM Inventario I
+
+    INNER JOIN Productos P
+        ON I.CodigoBarraProducto = P.CodigoBarra;
+
+END;
+GO
+
+--------------------Obtener Inventario Producto -------------------------
+
+CREATE OR ALTER PROCEDURE ObtenerInventarioProducto
+    @CodigoBarraProducto VARCHAR(50)
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+
+    SELECT
+        I.Id,
+        I.CodigoBarraProducto,
+        P.Descripcion AS DescripcionProducto,
+        I.CantidadDisponible
+
+    FROM Inventario I
+
+    INNER JOIN Productos P
+        ON I.CodigoBarraProducto = P.CodigoBarra
+
+    WHERE I.CodigoBarraProducto = @CodigoBarraProducto;
+
+END;
+GO
+
+---------------------------------ObtenerCarrito----------------------------
+CREATE OR ALTER PROCEDURE ObtenerCarrito
+    @IdUsuario UNIQUEIDENTIFIER
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+
+    SELECT
+        C.Id AS IdCarrito,
+        C.IdUsuario,
+        DC.Id AS IdDetalleCarrito,
+        DC.CodigoBarraProducto,
+        P.Descripcion AS DescripcionProducto,
+        P.Precio,
+        DC.Cantidad,
+        P.Precio * DC.Cantidad AS Subtotal
+
+    FROM Carritos C
+
+    INNER JOIN DetalleCarrito DC
+        ON C.Id = DC.IdCarrito
+
+    INNER JOIN Productos P
+        ON DC.CodigoBarraProducto = P.CodigoBarra
+
+    WHERE C.IdUsuario = @IdUsuario;
+
+END;
+GO
+----------------------Agregar Producto al Carrito.--------------------
+
+CREATE OR ALTER PROCEDURE AgregarProductoCarrito
+    @IdUsuario UNIQUEIDENTIFIER,
+    @CodigoBarraProducto VARCHAR(50),
+    @Cantidad INT
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    BEGIN TRY
+
+        BEGIN TRANSACTION;
+
+        -- 1. Validar usuario
+        IF NOT EXISTS
+        (
+            SELECT 1
+            FROM Usuarios
+            WHERE Id = @IdUsuario
+        )
+        BEGIN
+            THROW 50039, 'El usuario no existe.', 1;
+        END;
+
+        -- 2. Validar producto
+        IF NOT EXISTS
+        (
+            SELECT 1
+            FROM Productos
+            WHERE CodigoBarra = @CodigoBarraProducto
+        )
+        BEGIN
+            THROW 50040, 'El producto no existe.', 1;
+        END;
+
+        -- 3. Validar cantidad
+        IF @Cantidad IS NULL OR @Cantidad <= 0
+        BEGIN
+            THROW 50041, 'La cantidad debe ser mayor que cero.', 1;
+        END;
+
+        -- 4. Buscar carrito del usuario
+        DECLARE @IdCarrito UNIQUEIDENTIFIER;
+
+        SELECT @IdCarrito = Id
+        FROM Carritos WITH (UPDLOCK, HOLDLOCK)
+        WHERE IdUsuario = @IdUsuario;
+
+        -- 5. Crear carrito si no existe
+        IF @IdCarrito IS NULL
+        BEGIN
+
+            SET @IdCarrito = NEWID();
+
+            INSERT INTO Carritos
+            (
+                Id,
+                IdUsuario
+            )
+            VALUES
+            (
+                @IdCarrito,
+                @IdUsuario
+            );
+
+        END;
+
+        -- 6. Obtener cantidad actual del carrito
+        DECLARE @CantidadActual INT = 0;
+
+        SELECT @CantidadActual = Cantidad
+        FROM DetalleCarrito WITH (UPDLOCK, HOLDLOCK)
+        WHERE IdCarrito = @IdCarrito
+          AND CodigoBarraProducto = @CodigoBarraProducto;
+
+        -- 7. Calcular nueva cantidad
+        DECLARE @CantidadTotal INT;
+
+        SET @CantidadTotal = @CantidadActual + @Cantidad;
+
+        -- 8. Validar inventario disponible
+        IF NOT EXISTS
+        (
+            SELECT 1
+            FROM Inventario
+            WHERE CodigoBarraProducto = @CodigoBarraProducto
+              AND CantidadDisponible >= @CantidadTotal
+        )
+        BEGIN
+            THROW 50042, 'No hay inventario suficiente.', 1;
+        END;
+
+        -- 9. Verificar si el producto ya esta agregado
+        IF EXISTS
+        (
+            SELECT 1
+            FROM DetalleCarrito
+            WHERE IdCarrito = @IdCarrito
+              AND CodigoBarraProducto = @CodigoBarraProducto
+        )
+        BEGIN
+
+            UPDATE DetalleCarrito
+            SET Cantidad = @CantidadTotal
+            WHERE IdCarrito = @IdCarrito
+              AND CodigoBarraProducto = @CodigoBarraProducto;
+
+        END
+        ELSE
+        BEGIN
+
+            INSERT INTO DetalleCarrito
+            (
+                Id,
+                IdCarrito,
+                CodigoBarraProducto,
+                Cantidad
+            )
+            VALUES
+            (
+                NEWID(),
+                @IdCarrito,
+                @CodigoBarraProducto,
+                @Cantidad
+            );
+
+        END;
+
+        COMMIT TRANSACTION;
+
+    END TRY
+    BEGIN CATCH
+
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+
+        THROW;
+
+    END CATCH;
+
+END;
+GO
+
+-------------------------------ActualizarProductoCarrito------------------
+CREATE OR ALTER PROCEDURE ActualizarProductoCarrito
+    @IdUsuario UNIQUEIDENTIFIER,
+    @CodigoBarraProducto VARCHAR(50),
+    @Cantidad INT
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    BEGIN TRY
+
+        BEGIN TRANSACTION;
+
+        -- 1. Validar cantidad
+        IF @Cantidad IS NULL OR @Cantidad <= 0
+        BEGIN
+            THROW 50043, 'La cantidad debe ser mayor que cero.', 1;
+        END;
+
+        -- 2. Buscar carrito del usuario
+        DECLARE @IdCarrito UNIQUEIDENTIFIER;
+
+        SELECT @IdCarrito = Id
+        FROM Carritos WITH (UPDLOCK, HOLDLOCK)
+        WHERE IdUsuario = @IdUsuario;
+
+        -- 3. Validar que exista el carrito
+        IF @IdCarrito IS NULL
+        BEGIN
+            THROW 50044, 'El usuario no tiene un carrito.', 1;
+        END;
+
+        -- 4. Validar producto dentro del carrito
+        IF NOT EXISTS
+        (
+            SELECT 1
+            FROM DetalleCarrito WITH (UPDLOCK, HOLDLOCK)
+            WHERE IdCarrito = @IdCarrito
+              AND CodigoBarraProducto = @CodigoBarraProducto
+        )
+        BEGIN
+            THROW 50045, 'El producto no existe en el carrito.', 1;
+        END;
+
+        -- 5. Validar inventario disponible
+        IF NOT EXISTS
+        (
+            SELECT 1
+            FROM Inventario
+            WHERE CodigoBarraProducto = @CodigoBarraProducto
+              AND CantidadDisponible >= @Cantidad
+        )
+        BEGIN
+            THROW 50046, 'No hay inventario suficiente.', 1;
+        END;
+
+        -- 6. Actualizar cantidad
+        UPDATE DetalleCarrito
+        SET Cantidad = @Cantidad
+        WHERE IdCarrito = @IdCarrito
+          AND CodigoBarraProducto = @CodigoBarraProducto;
+
+        COMMIT TRANSACTION;
+
+    END TRY
+    BEGIN CATCH
+
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+
+        THROW;
+
+    END CATCH;
+
+END;
+GO
+
+-----------------------------EliminarProductoCarrito-------------------------
+CREATE OR ALTER PROCEDURE EliminarProductoCarrito
+    @IdUsuario UNIQUEIDENTIFIER,
+    @CodigoBarraProducto VARCHAR(50)
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+
+    -- 1. Buscar carrito del usuario
+    DECLARE @IdCarrito UNIQUEIDENTIFIER;
+
+    SELECT @IdCarrito = Id
+    FROM Carritos
+    WHERE IdUsuario = @IdUsuario;
+
+    -- 2. Validar que exista el carrito
+    IF @IdCarrito IS NULL
+    BEGIN
+        THROW 50047, 'El usuario no tiene un carrito.', 1;
+    END;
+
+    -- 3. Eliminar producto del carrito
+    DELETE FROM DetalleCarrito
+    WHERE IdCarrito = @IdCarrito
+      AND CodigoBarraProducto = @CodigoBarraProducto;
+
+    -- 4. Validar que se elimino el producto
+    IF @@ROWCOUNT = 0
+    BEGIN
+        THROW 50048, 'El producto no existe en el carrito.', 1;
+    END;
+
+END;
+GO
+
+------------------------VaciarCarrito----------------------------
+
+CREATE OR ALTER PROCEDURE VaciarCarrito
+    @IdUsuario UNIQUEIDENTIFIER
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+
+    -- 1. Buscar carrito del usuario
+    DECLARE @IdCarrito UNIQUEIDENTIFIER;
+
+    SELECT @IdCarrito = Id
+    FROM Carritos
+    WHERE IdUsuario = @IdUsuario;
+
+    -- 2. Validar que exista el carrito
+    IF @IdCarrito IS NULL
+    BEGIN
+        THROW 50049, 'El usuario no tiene un carrito.', 1;
+    END;
+
+    -- 3. Eliminar todos los productos del carrito
+    DELETE FROM DetalleCarrito
+    WHERE IdCarrito = @IdCarrito;
+
+END;
+GO
+
+--------------------------AgregarPedido----------------------------
+
+CREATE OR ALTER PROCEDURE AgregarPedido
+    @IdUsuario UNIQUEIDENTIFIER
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    BEGIN TRY
+
+        BEGIN TRANSACTION;
+
+        -- 1. Declarar variables
+        DECLARE @IdCarrito UNIQUEIDENTIFIER;
+        DECLARE @IdPedido UNIQUEIDENTIFIER = NEWID();
+        DECLARE @Total DECIMAL(18,2);
+        DECLARE @Fecha DATETIME2 = GETDATE();
+        DECLARE @CantidadProductos INT;
+
+        -- 2. Validar usuario
+        IF NOT EXISTS
+        (
+            SELECT 1
+            FROM Usuarios
+            WHERE Id = @IdUsuario
+        )
+        BEGIN
+            THROW 50050, 'El usuario no existe.', 1;
+        END;
+
+        -- 3. Obtener carrito
+        SELECT @IdCarrito = Id
+        FROM Carritos WITH (UPDLOCK, HOLDLOCK)
+        WHERE IdUsuario = @IdUsuario;
+
+        IF @IdCarrito IS NULL
+        BEGIN
+            THROW 50051, 'El usuario no tiene un carrito.', 1;
+        END;
+
+        -- 4. Crear tabla temporal de trabajo
+        DECLARE @Detalle TABLE
+        (
+            CodigoBarraProducto VARCHAR(50) PRIMARY KEY,
+            Cantidad INT,
+            PrecioUnitario DECIMAL(18,2),
+            Descuento DECIMAL(18,2),
+            Subtotal DECIMAL(18,2)
+        );
+
+        -- 5. Obtener productos y calcular precios
+        INSERT INTO @Detalle
+        (
+            CodigoBarraProducto,
+            Cantidad,
+            PrecioUnitario,
+            Descuento,
+            Subtotal
+        )
+        SELECT
+            DC.CodigoBarraProducto,
+            DC.Cantidad,
+            P.Precio,
+
+            D.Descuento,
+
+            ROUND(
+                (P.Precio * DC.Cantidad - D.Descuento)
+                * (1 + P.PorcentajeIVA / 100.0),
+                2
+            )
+
+        FROM DetalleCarrito DC WITH (UPDLOCK, HOLDLOCK)
+
+        INNER JOIN Productos P
+            ON DC.CodigoBarraProducto = P.CodigoBarra
+
+        OUTER APPLY
+        (
+            SELECT MAX(PR.PorcentajeDescuento)
+                AS PorcentajeDescuento
+            FROM Promociones PR
+            WHERE PR.CodigoBarraProducto = P.CodigoBarra
+              AND @Fecha BETWEEN PR.FechaInicio
+                             AND PR.FechaFin
+        ) PR
+
+        CROSS APPLY
+        (
+            SELECT ROUND(
+                P.Precio * DC.Cantidad
+                * ISNULL(PR.PorcentajeDescuento, 0)
+                / 100.0,
+                2
+            ) AS Descuento
+        ) D
+
+        WHERE DC.IdCarrito = @IdCarrito;
+
+        -- 6. Validar que el carrito tenga productos
+        SELECT @CantidadProductos = COUNT(*)
+        FROM @Detalle;
+
+        IF @CantidadProductos = 0
+        BEGIN
+            THROW 50052, 'El carrito esta vacio.', 1;
+        END;
+
+        -- 7. Descontar y validar inventario
+        UPDATE I
+        SET I.CantidadDisponible =
+            I.CantidadDisponible - D.Cantidad
+
+        FROM Inventario I
+
+        INNER JOIN @Detalle D
+            ON I.CodigoBarraProducto =
+               D.CodigoBarraProducto
+
+        WHERE I.CantidadDisponible >= D.Cantidad;
+
+        IF @@ROWCOUNT <> @CantidadProductos
+        BEGIN
+            THROW 50053, 'No hay inventario suficiente.', 1;
+        END;
+
+        -- 8. Calcular total del pedido
+        SELECT @Total = SUM(Subtotal)
+        FROM @Detalle;
+
+        -- 9. Registrar pedido
+        INSERT INTO Pedidos
+        (
+            Id,
+            IdUsuario,
+            Fecha,
+            Total,
+            Estado
+        )
+        VALUES
+        (
+            @IdPedido,
+            @IdUsuario,
+            @Fecha,
+            @Total,
+            'Pendiente'
+        );
+
+        -- 10. Registrar detalle del pedido
+        INSERT INTO DetallePedido
+        (
+            IdPedido,
+            CodigoBarraProducto,
+            Cantidad,
+            PrecioUnitario,
+            Descuento,
+            Subtotal
+        )
+        SELECT
+            @IdPedido,
+            CodigoBarraProducto,
+            Cantidad,
+            PrecioUnitario,
+            Descuento,
+            Subtotal
+        FROM @Detalle;
+
+        -- 11. Registrar movimientos de inventario
+        INSERT INTO MovimientosInventario
+        (
+            CodigoBarraProducto,
+            TipoMovimiento,
+            Cantidad,
+            Fecha
+        )
+        SELECT
+            CodigoBarraProducto,
+            'Salida',
+            Cantidad,
+            @Fecha
+        FROM @Detalle;
+
+        -- 12. Vaciar carrito
+        DELETE FROM DetalleCarrito
+        WHERE IdCarrito = @IdCarrito;
+
+        -- 13. Confirmar transaccion
+        COMMIT TRANSACTION;
+
+        -- 14. Devolver pedido generado
+        SELECT @IdPedido AS Id;
+
+    END TRY
+    BEGIN CATCH
+
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+
+        THROW;
+
+    END CATCH;
+
+END;
+GO
+
+-------------------------CREATE OR ALTER PROCEDURE ObtenerPedidos
+CREATE OR ALTER PROCEDURE ObtenerPedidos
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+
+    SELECT
+        P.Id,
+        P.IdUsuario,
+        U.Nombre AS NombreUsuario,
+        P.Fecha,
+        P.Total,
+        P.Estado
+
+    FROM Pedidos P
+
+    INNER JOIN Usuarios U
+        ON P.IdUsuario = U.Id
+
+    ORDER BY P.Fecha DESC;
+
+END;
+GO
+
+------------------------ObtenerPedido------------------------
+
+CREATE OR ALTER PROCEDURE ObtenerPedido
+    @Id UNIQUEIDENTIFIER
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+
+    -- 1. Validar que exista el pedido
+    IF NOT EXISTS
+    (
+        SELECT 1
+        FROM Pedidos
+        WHERE Id = @Id
+    )
+    BEGIN
+        THROW 50054, 'El pedido no existe.', 1;
+    END;
+
+    -- 2. Obtener informacion del pedido
+    SELECT
+        P.Id,
+        P.IdUsuario,
+        U.Nombre AS NombreUsuario,
+        P.Fecha,
+        P.Total,
+        P.Estado
+
+    FROM Pedidos P
+
+    INNER JOIN Usuarios U
+        ON P.IdUsuario = U.Id
+
+    WHERE P.Id = @Id;
+
+    -- 3. Obtener detalle del pedido
+    SELECT
+        DP.Id,
+        DP.IdPedido,
+        DP.CodigoBarraProducto,
+        PR.Descripcion AS DescripcionProducto,
+        DP.Cantidad,
+        DP.PrecioUnitario,
+        DP.Descuento,
+        DP.Subtotal
+
+    FROM DetallePedido DP
+
+    INNER JOIN Productos PR
+        ON DP.CodigoBarraProducto = PR.CodigoBarra
+
+    WHERE DP.IdPedido = @Id;
+
+END;
+GO
+
+--------------------Actualizar Estado Pedido----------------
+
+CREATE OR ALTER PROCEDURE ActualizarEstadoPedido
+    @Id UNIQUEIDENTIFIER,
+    @Estado VARCHAR(30)
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    BEGIN TRY
+
+        BEGIN TRANSACTION;
+
+        -- 1. Declarar variable
+        DECLARE @EstadoActual VARCHAR(30);
+
+        -- 2. Obtener estado actual del pedido
+        SELECT @EstadoActual = Estado
+        FROM Pedidos WITH (UPDLOCK, HOLDLOCK)
+        WHERE Id = @Id;
+
+        -- 3. Validar que exista el pedido
+        IF @EstadoActual IS NULL
+        BEGIN
+            THROW 50055, 'El pedido no existe.', 1;
+        END;
+
+        -- 4. Validar el nuevo estado
+        IF @Estado IS NULL OR
+           @Estado NOT IN ('Pagado', 'Enviado', 'Entregado')
+        BEGIN
+            THROW 50056, 'El estado no es valido.', 1;
+        END;
+
+        -- 5. Validar transicion de estado
+        IF NOT
+        (
+            (@EstadoActual = 'Pendiente' AND @Estado = 'Pagado')
+            OR
+            (@EstadoActual = 'Pagado' AND @Estado = 'Enviado')
+            OR
+            (@EstadoActual = 'Enviado' AND @Estado = 'Entregado')
+        )
+        BEGIN
+            THROW 50057, 'El cambio de estado no esta permitido.', 1;
+        END;
+
+        -- 6. Actualizar estado del pedido
+        UPDATE Pedidos
+        SET Estado = @Estado
+        WHERE Id = @Id;
+
+        COMMIT TRANSACTION;
+
+    END TRY
+    BEGIN CATCH
+
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+
+        THROW;
+
+    END CATCH;
+
+END;
+GO
+
+-----------------------CancelarPedido--------------------
+
+CREATE OR ALTER PROCEDURE CancelarPedido
+    @Id UNIQUEIDENTIFIER
+AS
+BEGIN
+
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;
+
+    BEGIN TRY
+
+        BEGIN TRANSACTION;
+
+        -- 1. Declarar variables
+        DECLARE @EstadoActual VARCHAR(30);
+        DECLARE @CantidadProductos INT;
+
+        -- 2. Obtener estado actual del pedido
+        SELECT @EstadoActual = Estado
+        FROM Pedidos WITH (UPDLOCK, HOLDLOCK)
+        WHERE Id = @Id;
+
+        -- 3. Validar que exista el pedido
+        IF @EstadoActual IS NULL
+        BEGIN
+            THROW 50058, 'El pedido no existe.', 1;
+        END;
+
+        -- 4. Validar estado del pedido
+        IF @EstadoActual <> 'Pendiente'
+        BEGIN
+            THROW 50059, 'Solo se pueden cancelar pedidos pendientes.', 1;
+        END;
+
+        -- 5. Obtener productos del pedido
+        DECLARE @Detalle TABLE
+        (
+            CodigoBarraProducto VARCHAR(50) PRIMARY KEY,
+            Cantidad INT
+        );
+
+        INSERT INTO @Detalle
+        (
+            CodigoBarraProducto,
+            Cantidad
+        )
+        SELECT
+            CodigoBarraProducto,
+            SUM(Cantidad)
+        FROM DetallePedido
+        WHERE IdPedido = @Id
+        GROUP BY CodigoBarraProducto;
+
+        -- 6. Validar detalle del pedido
+        SELECT @CantidadProductos = COUNT(*)
+        FROM @Detalle;
+
+        IF @CantidadProductos = 0
+        BEGIN
+            THROW 50060, 'El pedido no contiene productos.', 1;
+        END;
+
+        -- 7. Devolver unidades al inventario
+        UPDATE I
+        SET I.CantidadDisponible =
+            I.CantidadDisponible + D.Cantidad
+
+        FROM Inventario I
+
+        INNER JOIN @Detalle D
+            ON I.CodigoBarraProducto =
+               D.CodigoBarraProducto;
+
+        -- 8. Validar actualizacion del inventario
+        IF @@ROWCOUNT <> @CantidadProductos
+        BEGIN
+            THROW 50061, 'No se pudo devolver todo el inventario.', 1;
+        END;
+
+        -- 9. Registrar movimientos de entrada
+        INSERT INTO MovimientosInventario
+        (
+            CodigoBarraProducto,
+            TipoMovimiento,
+            Cantidad
+        )
+        SELECT
+            CodigoBarraProducto,
+            'Entrada',
+            Cantidad
+        FROM @Detalle;
+
+        -- 10. Actualizar estado del pedido
+        UPDATE Pedidos
+        SET Estado = 'Cancelado'
+        WHERE Id = @Id;
+
+        -- 11. Confirmar transaccion
+        COMMIT TRANSACTION;
+
+    END TRY
+    BEGIN CATCH
+
+        IF @@TRANCOUNT > 0
+            ROLLBACK TRANSACTION;
+
+        THROW;
+
+    END CATCH;
 
 END;
 GO
